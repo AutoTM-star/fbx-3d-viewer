@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>FBX 3D 뷰어</title>
+<title>FBX · GLB 3D 뷰어</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;height:100%;font-family:system-ui,"Malgun Gothic",sans-serif;background:#f4f5f7;color:#1d2330}
 #app{display:flex;height:100%}
@@ -31,8 +31,8 @@ button:hover{background:#f2f4f8}
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head><body>
 <div id="app">
- <div id="side"><h1>FBX 3D 뷰어</h1>
-  <label id="drop"><input type="file" id="file" multiple accept=".fbx,.obj,.stl,.glb"><b>FBX 파일 올리기</b><span>클릭하거나 여기로 끌어다 놓기<br>(여러 개 가능 · FBX 바이너리/텍스트 · OBJ · STL · GLB)</span></label>
+ <div id="side"><h1>FBX · GLB 3D 뷰어</h1>
+  <label id="drop"><input type="file" id="file" multiple accept=".fbx,.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.ktx2,.obj,.stl"><b>3D 파일 올리기</b><span>클릭하거나 여기로 끌어다 놓기<br>(여러 개 가능 · FBX · GLB · glTF · OBJ · STL)<br>glTF는 .bin·텍스처도 같이 올려주세요</span></label>
   <div id="list"></div>
   <div id="opts">
    <label><input type="checkbox" id="wire"> 와이어프레임</label>
@@ -52,6 +52,9 @@ import {FBXLoader} from 'three/addons/loaders/FBXLoader.js';
 import {OBJLoader} from 'three/addons/loaders/OBJLoader.js';
 import {STLLoader} from 'three/addons/loaders/STLLoader.js';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
+import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {unzipSync} from 'three/addons/libs/fflate.module.js';
 
 // 장면 단위 = m, 위쪽 = +Z
@@ -67,7 +70,8 @@ const dl=new THREE.DirectionalLight(0xffffff,1.6);dl.position.set(5,-8,10);scene
 const dl2=new THREE.DirectionalLight(0xffffff,.6);dl2.position.set(-6,6,4);scene.add(dl2);
 let grid=null;const root=new THREE.Group();scene.add(root);
 const monoMat=new THREE.MeshStandardMaterial({color:0xc8ccd4,roughness:.6,metalness:.1,side:THREE.DoubleSide});
-const DATA=[];let current=-1;
+const DATA=[];let current=-1;const clock=new THREE.Clock();let mixers=[];
+function alertBox(m){empty.style.display='flex';empty.textContent=m}
 
 // ---------- FBX 헤더 정보 (축/단위) ----------
 function fbxMeta(buf){
@@ -184,7 +188,34 @@ function applyRevitColors(obj,rm){
  return {meshes:n,materials:cache.size,allGray:cache.size>0&&gray===cache.size}}
 
 // ---------- 파일 읽기 ----------
-async function parse(file){
+// ---------- glTF/GLB ----------
+const LIBS=new URL('./libs/',location.href).href;  // Draco/KTX2 디코더 (뷰어와 같은 위치)
+let draco=null,ktx2=null;
+function gltfLoader(side){
+ const mgr=new THREE.LoadingManager();
+ mgr.setURLModifier(url=>{if(/^(data|blob):/.test(url))return url;const n=decodeURIComponent(url.split(/[\\/]/).pop().split('?')[0]);return side.get(n)||side.get(n.toLowerCase())||url});
+ const L=new GLTFLoader(mgr);
+ if(!draco){draco=new DRACOLoader();draco.setDecoderPath(LIBS+'draco/')}
+ if(!ktx2){ktx2=new KTX2Loader();ktx2.setTranscoderPath(LIBS+'basis/');ktx2.detectSupport(R)}
+ L.setDRACOLoader(draco);L.setKTX2Loader(ktx2);L.setMeshoptDecoder(MeshoptDecoder);return L}
+function gltfInfo(json){const ex=(json.extensionsUsed||[]).filter(e=>/draco|meshopt|basisu|ktx/i.test(e));
+ const m={'KHR_draco_mesh_compression':'Draco 압축','EXT_meshopt_compression':'Meshopt 압축','KHR_mesh_quantization':'양자화','KHR_texture_basisu':'KTX2 텍스처'};
+ return ex.map(e=>m[e]||e)}
+function glbJson(buf){try{const dv=new DataView(buf);if(dv.getUint32(0,true)!==0x46546C67)return null;const len=dv.getUint32(12,true);return JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,len)))}catch(e){return null}}
+async function parseGLTF(file,buf,ext,side){
+ const json=ext==='glb'?glbJson(buf):JSON.parse(new TextDecoder().decode(buf));
+ const feats=json?gltfInfo(json):[];
+ if(ext==='gltf'&&json){const need=[...(json.buffers||[]),...(json.images||[])].map(x=>x.uri).filter(u=>u&&!/^data:/.test(u));
+  const miss=need.filter(u=>{const n=decodeURIComponent(u.split('/').pop());return !side.has(n)&&!side.has(n.toLowerCase())});
+  if(miss.length)throw new Error('같이 올려야 할 파일이 없어요: '+miss.join(', '))}
+ let r;try{r=await new Promise((a,b)=>gltfLoader(side).parse(ext==='glb'?buf:new TextDecoder().decode(buf),'',a,b))}
+ catch(e){const msg=String(e.message||e);
+  if(feats.length&&/fetch|Failed|decoder|wasm|network/i.test(msg))throw new Error(feats.join('·')+' 해제용 디코더를 불러오지 못했어요. 인터넷 연결을 확인하거나 GitHub Pages 주소에서 열어주세요. ('+msg+')');throw e}
+ const anims=r.animations||[];
+ const gen=json?.asset?.generator?(' · '+json.asset.generator):'';
+ return {obj:r.scene,up:'Y',unit:'m',why:'glTF 표준(m)',fmt:(ext==='glb'?'GLB':'glTF')+(feats.length?' · '+feats.join(', '):'')+gen+(anims.length?` · 애니메이션 ${anims.length}개`:''),anims}}
+
+async function parse(file,side=new Map()){
  const ext=file.name.split('.').pop().toLowerCase(),buf=await file.arrayBuffer();
  if(ext==='fbx'){const meta=fbxMeta(buf);let src=buf,note=[];
   if(!meta.binary){const fixed=normalizeAsciiFBX(meta.text);if(fixed!==meta.text)note.push('한 줄 블록 자동 보정');src=new TextEncoder().encode(fixed).buffer}
@@ -201,7 +232,7 @@ async function parse(file){
   return {obj,up:meta.upAxis===1?'Y':'Z',unit,why,fmt:(meta.binary?'FBX 바이너리':'FBX 텍스트')+(note.length?' · '+note.join(', '):'')}}
  if(ext==='obj')return {obj:new OBJLoader().parse(new TextDecoder().decode(buf)),up:'Y',unit:'mm',why:'OBJ → mm로 가정',fmt:'OBJ'};
  if(ext==='stl'){const g=new STLLoader().parse(buf);return {obj:new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0xc8ccd4})),up:'Z',unit:'mm',why:'STL → mm로 가정',fmt:'STL'}}
- if(ext==='glb'){const r=await new Promise((a,b)=>new GLTFLoader().parse(buf,'',a,b));return {obj:r.scene,up:'Y',unit:'m',why:'glTF 표준(m)',fmt:'GLB'}}
+ if(ext==='glb'||ext==='gltf')return parseGLTF(file,buf,ext,side);
  throw new Error('지원하지 않는 형식: .'+ext)}
 
 function prepare(d){
@@ -210,6 +241,7 @@ function prepare(d){
   if(x.isMesh){m++;const g=x.geometry;t+=(g.index?g.index.count:g.attributes.position.count)/3;x.userData.orig=x.material;
    const e=new THREE.LineSegments(new THREE.EdgesGeometry(g,25),new THREE.LineBasicMaterial({color:0x2b3240,transparent:true,opacity:.55}));e.userData.edge=1;x.add(e)}});
  d.meshes=m;d.tris=Math.round(t);
+ if(d.anims&&d.anims.length){d.mixer=new THREE.AnimationMixer(o);d.anims.forEach(c=>d.mixer.clipAction(c).play())}
  d.wrap=new THREE.Group();d.wrap.add(o);
  if(d.up==='Y')o.rotation.x=Math.PI/2;   // Y-up → Z-up
  applyUnit(d)}
@@ -229,12 +261,12 @@ function fit(view='iso'){const bb=new THREE.Box3().setFromObject(root);if(bb.isE
 function unitSelect(d){const opts=['mm','cm','m','ft','in'].concat(d.unit==='custom'?['custom']:[]);
  return `<select id="unitSel">${opts.map(u=>`<option ${u===d.unit?'selected':''}>${u}</option>`).join('')}</select>`}
 function show(i){current=i;root.clear();renderSel();
- const d=DATA[i];empty.style.display='none';info.style.display='block';
+ const d=DATA[i];mixers=d.mixer?[d.mixer]:[];empty.style.display='none';info.style.display='block';
  if(!d.ok){info.innerHTML=`<b>${d.name}</b><br><span class="er">불러오기 실패: ${d.err}</span>`;return}
  d.wrap.position.set(0,0,0);root.add(d.wrap);applyOpts();fit();
  info.innerHTML=`<b>${d.name}</b><br>외형(W×D×H): <b>${fmt(d.size)}</b><br>${d.fmt} · 위쪽 축 ${d.up}<br>파일 단위 ${unitSelect(d)} <small style="color:#667085">${d.why}${d.unit==='ft'?' · Revit 기본 저장 단위':''} → 치수는 mm로 환산 표시</small><br>메쉬 ${d.meshes}개 · 삼각형 ${d.tris.toLocaleString()}개`;
  $('unitSel').onchange=e=>{d.unit=e.target.value;d.why='직접 지정';applyUnit(d);renderList();show(i)}}
-function showAll(){current=-1;root.clear();renderSel();let x=0,ok=0;const gap=0.3;
+function showAll(){current=-1;root.clear();renderSel();mixers=DATA.filter(d=>d.ok&&d.mixer).map(d=>d.mixer);let x=0,ok=0;const gap=0.3;
  DATA.forEach(d=>{if(!d.ok)return;ok++;d.wrap.position.set(0,0,0);d.wrap.updateMatrixWorld(true);const bb=new THREE.Box3().setFromObject(d.wrap);
   d.wrap.position.set(x-bb.min.x,-(bb.min.y+bb.max.y)/2,-bb.min.z);x+=(bb.max.x-bb.min.x)+gap;root.add(d.wrap)});
  applyOpts();fit();empty.style.display='none';info.style.display='block';info.innerHTML=`<b>전체 ${ok}/${DATA.length}개 표시</b><br>실제 크기 비율 그대로 나란히 배치`}
@@ -246,9 +278,13 @@ function renderList(){list.innerHTML='';
   el.querySelector('.x').onclick=e=>{e.stopPropagation();DATA.splice(i,1);renderList();
    if(DATA.length)show(Math.min(i,DATA.length-1));else{root.clear();info.style.display='none';empty.style.display='flex'}};
   list.appendChild(el)});renderSel()}
+const MODEL=/\.(fbx|glb|gltf|obj|stl)$/i;
 async function addFiles(files){const start=DATA.length;
- for(const f of files){const d={name:f.name,bytes:f.size};
-  try{Object.assign(d,await parse(f));prepare(d);d.ok=true}catch(e){d.ok=false;d.err=String(e.message||e)}
+ const side=new Map();files.filter(f=>!MODEL.test(f.name)).forEach(f=>{const u=URL.createObjectURL(f);side.set(f.name,u);side.set(f.name.toLowerCase(),u)});
+ const models=files.filter(f=>MODEL.test(f.name));
+ if(!models.length){alertBox('모델 파일(.fbx/.glb/.gltf/.obj/.stl)이 없어요. .bin·텍스처는 .gltf와 같이 올려주세요.');return}
+ for(const f of models){const d={name:f.name,bytes:f.size};
+  try{Object.assign(d,await parse(f,side));prepare(d);d.ok=true}catch(e){d.ok=false;d.err=String(e.message||e)}
   DATA.push(d)}
  renderList();if(DATA.length>start)show(start)}
 
@@ -262,5 +298,5 @@ $('all').onclick=()=>{if(DATA.length)showAll()};
 document.querySelectorAll('#views button').forEach(b=>b.onclick=()=>fit(b.dataset.v));
 function resize(){const p=cv.parentElement;R.setSize(p.clientWidth,p.clientHeight,false);cam.aspect=p.clientWidth/p.clientHeight;cam.updateProjectionMatrix()}
 addEventListener('resize',resize);resize();
-(function loop(){requestAnimationFrame(loop);ctl.update();R.render(scene,cam)})();
+(function loop(){requestAnimationFrame(loop);const dt=clock.getDelta();mixers.forEach(m=>m.update(dt));ctl.update();R.render(scene,cam)})();
 </script></body></html>

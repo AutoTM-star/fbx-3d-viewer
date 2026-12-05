@@ -1,4 +1,4 @@
-# FBX 3D 뷰어
+# FBX · GLB 3D 뷰어
 
 Revit에서 내보낸 FBX 파일을 브라우저에서 바로 3D로 확인하는 단일 HTML 뷰어입니다.
 
@@ -10,7 +10,8 @@ Revit에서 내보낸 FBX 파일을 브라우저에서 바로 3D로 확인하는
 - 마우스: 왼쪽 드래그 회전 · 오른쪽 드래그 이동 · 휠 확대
 - 시점: 3D / 정면 / 평면 / 우측
 - 옵션: 와이어프레임, 모서리선, 단색 재질, 전체 나란히 보기
-- 지원 형식: FBX 바이너리·텍스트(ASCII), OBJ·STL(mm 가정), GLB
+- 지원 형식: FBX 바이너리·텍스트(ASCII), GLB, glTF(.gltf + .bin + 텍스처 함께 올리기), OBJ·STL(mm 가정)
+- GLB/glTF: Draco·Meshopt 압축, KTX2 텍스처, 애니메이션 자동 재생 (디코더는 `libs/`에 포함)
 - FBX의 위쪽 축(Y/Z)과 단위(UnitScaleFactor)를 읽어 자동 보정, 단위는 화면에서 직접 변경 가능
 - 비표준 텍스트 FBX(한 줄 블록, 쉼표 뒤 공백) 자동 보정
 - Revit FBX 재질 색 표시: Revit은 재질을 표준 Material이 아닌 Autodesk 자산(ADSKAssetReferences)으로 저장 → 뷰어가 직접 읽어 색 적용
