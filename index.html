@@ -191,11 +191,12 @@ function applyRevitColors(obj,rm){
 // ---------- glTF/GLB ----------
 const LIBS=new URL('./libs/',location.href).href;  // Draco/KTX2 디코더 (뷰어와 같은 위치)
 let draco=null,ktx2=null;
+const WASM_OK=(()=>{try{return new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0]))instanceof WebAssembly.Module}catch(e){return false}})();
 function gltfLoader(side){
  const mgr=new THREE.LoadingManager();
  mgr.setURLModifier(url=>{if(/^(data|blob):/.test(url))return url;const n=decodeURIComponent(url.split(/[\\/]/).pop().split('?')[0]);return side.get(n)||side.get(n.toLowerCase())||url});
  const L=new GLTFLoader(mgr);
- if(!draco){draco=new DRACOLoader();draco.setDecoderPath(LIBS+'draco/')}
+ if(!draco){draco=new DRACOLoader();draco.setDecoderPath(LIBS+'draco/');if(!WASM_OK)draco.setDecoderConfig({type:'js'})}  // WebAssembly가 막힌 환경은 JS 디코더
  if(!ktx2){ktx2=new KTX2Loader();ktx2.setTranscoderPath(LIBS+'basis/');ktx2.detectSupport(R)}
  L.setDRACOLoader(draco);L.setKTX2Loader(ktx2);L.setMeshoptDecoder(MeshoptDecoder);return L}
 function gltfInfo(json){const ex=(json.extensionsUsed||[]).filter(e=>/draco|meshopt|basisu|ktx/i.test(e));
